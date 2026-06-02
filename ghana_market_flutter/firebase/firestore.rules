@@ -1,0 +1,46 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function ownsUserDocument(userId) {
+      return signedIn() && request.auth.uid == userId;
+    }
+
+    match /users/{userId} {
+      // Customers can read and update their own profile. Seller-facing public
+      // profile fields should later move into a separate public seller document.
+      allow read, create, update: if ownsUserDocument(userId);
+      allow delete: if false;
+    }
+
+    match /products/{productId} {
+      // Product browsing is public, but writes should later be restricted to
+      // verified seller accounts through custom claims or a seller profile.
+      allow read: if true;
+      allow create, update, delete: if signedIn();
+    }
+
+    match /chats/{chatId} {
+      // Chat documents should include `participantIds: [buyerUid, sellerUid]`.
+      allow read, update: if signedIn()
+        && request.auth.uid in resource.data.participantIds;
+      allow create: if signedIn()
+        && request.auth.uid in request.resource.data.participantIds;
+    }
+
+    match /orders/{orderId} {
+      // Escrow orders should include buyerId and sellerId. Payment release
+      // should be performed server-side, not directly from the client.
+      allow read: if signedIn()
+        && (request.auth.uid == resource.data.buyerId
+          || request.auth.uid == resource.data.sellerId);
+      allow create: if signedIn()
+        && request.auth.uid == request.resource.data.buyerId;
+      allow update, delete: if false;
+    }
+  }
+}
