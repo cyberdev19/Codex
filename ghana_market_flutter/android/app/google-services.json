@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "492908272984",
+    "project_id": "ghanamarketapp",
+    "storage_bucket": "ghanamarketapp.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:492908272984:android:af979c151f77029e76992d",
+        "android_client_info": {
+          "package_name": "com.example.ghana_market_flutter"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "492908272984-pjk26pdk6j0d4872tcbaqsnhmactaqfh.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.ghana_market_flutter",
+            "certificate_hash": "ffc406e1e11a5106f8b1434d4b53223b174254b1"
+          }
+        },
+        {
+          "client_id": "492908272984-kb70vt1eh8c59meu22u0csqka3dov1p0.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDTSXrRvIJb2xaVBDMSo53GxBKc5b1mWz8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "492908272984-kb70vt1eh8c59meu22u0csqka3dov1p0.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

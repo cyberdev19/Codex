@@ -8,6 +8,7 @@ import '../controllers/auth_controller.dart';
 import '../widgets/auth_action_button.dart';
 import '../widgets/auth_switch_prompt.dart';
 import '../widgets/auth_text_field.dart';
+import '../widgets/phone_auth_section.dart';
 
 class SignInScreen extends ConsumerStatefulWidget {
   const SignInScreen({super.key});
@@ -90,6 +91,8 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                       loading: authState.isLoading,
                       onPressed: _submit,
                     ),
+                    const SizedBox(height: 18),
+                    PhoneAuthSection(loading: authState.isLoading),
                     const SizedBox(height: 10),
                     AuthSwitchPrompt(
                       prompt: 'New to Makola Live?',

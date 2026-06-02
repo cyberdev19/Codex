@@ -7,6 +7,7 @@ import '../controllers/auth_controller.dart';
 import '../widgets/auth_action_button.dart';
 import '../widgets/auth_switch_prompt.dart';
 import '../widgets/auth_text_field.dart';
+import '../widgets/phone_auth_section.dart';
 
 class SignUpScreen extends ConsumerStatefulWidget {
   const SignUpScreen({super.key});
@@ -93,6 +94,11 @@ class _SignUpScreenState extends ConsumerState<SignUpScreen> {
                       icon: Icons.person_add_alt_1,
                       loading: authState.isLoading,
                       onPressed: _submit,
+                    ),
+                    const SizedBox(height: 18),
+                    PhoneAuthSection(
+                      loading: authState.isLoading,
+                      displayName: () => _nameController.text,
                     ),
                     const SizedBox(height: 10),
                     AuthSwitchPrompt(

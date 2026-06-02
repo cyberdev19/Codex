@@ -43,6 +43,45 @@ class AuthController extends Notifier<AsyncValue<void>> {
     });
   }
 
+  Future<bool> signInWithGoogle() async {
+    return _runAuthAction(_authService.signInWithGoogle);
+  }
+
+  Future<PhoneVerificationResult?> startPhoneVerification({
+    required String phoneNumber,
+    String? displayName,
+    int? resendToken,
+  }) async {
+    state = const AsyncLoading();
+
+    try {
+      final result = await _authService.startPhoneVerification(
+        phoneNumber: phoneNumber,
+        displayName: displayName,
+        resendToken: resendToken,
+      );
+      state = const AsyncData(null);
+      return result;
+    } catch (error, stackTrace) {
+      state = AsyncError(error, stackTrace);
+      return null;
+    }
+  }
+
+  Future<bool> confirmPhoneCode({
+    required String verificationId,
+    required String smsCode,
+    String? displayName,
+  }) async {
+    return _runAuthAction(() {
+      return _authService.confirmPhoneCode(
+        verificationId: verificationId,
+        smsCode: smsCode,
+        displayName: displayName,
+      );
+    });
+  }
+
   Future<void> signOut() async {
     state = const AsyncLoading();
 

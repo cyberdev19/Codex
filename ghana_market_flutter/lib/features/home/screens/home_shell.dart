@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart';
 
-import '../../../core/data/sample_products.dart';
 import '../../chat/presentation/chat_page.dart';
-import '../../feed/presentation/product_video_feed.dart';
+import '../../feed/screens/social_commerce_feed_screen.dart';
 import '../../profile/screens/profile_page.dart';
 import '../../settings/screens/settings_page.dart';
 
@@ -19,12 +18,7 @@ class _HomeShellState extends State<HomeShell> {
   @override
   Widget build(BuildContext context) {
     final pages = [
-      const ProductVideoFeed(title: 'For You', products: sampleProducts),
-      ProductVideoFeed(
-        title: 'Following',
-        products: sampleProducts.reversed.toList(),
-        following: true,
-      ),
+      const SocialCommerceFeedScreen(),
       const ChatPage(),
       const ProfilePage(),
       const SettingsPage(),
@@ -39,12 +33,7 @@ class _HomeShellState extends State<HomeShell> {
           NavigationDestination(
             icon: Icon(Icons.play_circle_outline),
             selectedIcon: Icon(Icons.play_circle),
-            label: 'For You',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.people_outline),
-            selectedIcon: Icon(Icons.people),
-            label: 'Following',
+            label: 'Feed',
           ),
           NavigationDestination(
             icon: Icon(Icons.chat_bubble_outline),
