@@ -1,14 +1,16 @@
 import 'dart:typed_data';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../../../core/data/sample_products.dart';
 import '../../../core/models/product.dart';
+import '../../../core/services/backend_bootstrap.dart';
 import '../../../core/services/supabase_backend_service.dart';
 import '../models/feed_media_type.dart';
 import '../models/feed_post_model.dart';
-import '../models/feed_seller_model.dart';
 import '../models/upload_feed_post_request.dart';
 import 'feed_policy.dart';
 
@@ -23,17 +25,34 @@ class FeedService {
   static const _feedMediaBucket = 'feed-media';
 
   final SupabaseBackendService _supabaseBackendService;
-  final List<FeedPostModel> _demoPosts = _buildDemoPosts();
 
   SupabaseClient? get _client => _supabaseBackendService.client;
+  FirebaseFirestore get _firestore => FirebaseFirestore.instance;
+  FirebaseStorage get _storage => FirebaseStorage.instance;
 
   Future<List<FeedPostModel>> fetchFeedPage({
     required int offset,
     int limit = pageSize,
   }) async {
+    if (BackendBootstrap.firebaseReady) {
+      final snapshot = await _firestore
+          .collection(_postsTable)
+          .orderBy('created_at', descending: true)
+          .limit(offset + limit)
+          .get();
+
+      return snapshot.docs
+          .map(_feedPostFromFirestore)
+          .where((post) => post != null)
+          .cast<FeedPostModel>()
+          .skip(offset)
+          .take(limit)
+          .toList();
+    }
+
     final client = _client;
     if (client == null) {
-      return _rankPosts(_demoPosts).skip(offset).take(limit).toList();
+      return const [];
     }
 
     final rows = await client
@@ -52,6 +71,21 @@ class FeedService {
   }
 
   Stream<List<FeedPostModel>> watchRecentVerifiedPosts() {
+    if (BackendBootstrap.firebaseReady) {
+      return _firestore
+          .collection(_postsTable)
+          .orderBy('created_at', descending: true)
+          .limit(FeedService.pageSize)
+          .snapshots()
+          .map((snapshot) {
+        return snapshot.docs
+            .map(_feedPostFromFirestore)
+            .where((post) => post != null)
+            .cast<FeedPostModel>()
+            .toList();
+      });
+    }
+
     final client = _client;
     if (client == null) {
       return const Stream.empty();
@@ -75,9 +109,21 @@ class FeedService {
   }
 
   Future<List<Product>> fetchSellerProducts(String sellerId) async {
+    if (BackendBootstrap.firebaseReady) {
+      final snapshot = await _firestore
+          .collection(_productsTable)
+          .where('seller_id', isEqualTo: sellerId)
+          .where('is_active', isEqualTo: true)
+          .get();
+
+      final products = snapshot.docs.map(_productFromFirestore).toList();
+      products.sort((a, b) => a.name.compareTo(b.name));
+      return products;
+    }
+
     final client = _client;
     if (client == null) {
-      return sampleProducts.where((product) => product.sellerVerified).toList();
+      return const [];
     }
 
     final rows = await client
@@ -106,16 +152,76 @@ class FeedService {
     }).toList();
   }
 
+  Future<Product> createProduct({
+    required String sellerId,
+    required String sellerName,
+    required String title,
+    required int price,
+    required String location,
+    required String category,
+    required String description,
+  }) async {
+    if (!BackendBootstrap.firebaseReady) {
+      throw const FeedPolicyException('Firebase is not configured yet.');
+    }
+
+    final trimmedTitle = title.trim();
+    if (trimmedTitle.isEmpty) {
+      throw const FeedPolicyException('Product name is required.');
+    }
+
+    if (price <= 0) {
+      throw const FeedPolicyException('Enter a valid product price.');
+    }
+
+    final doc = _firestore.collection(_productsTable).doc();
+    final now = FieldValue.serverTimestamp();
+    final data = {
+      'title': trimmedTitle,
+      'seller_id': sellerId,
+      'seller_name': sellerName.trim().isEmpty ? 'Seller' : sellerName.trim(),
+      'seller_verified': true,
+      'seller_trust_score': 80,
+      'location': location.trim().isEmpty ? 'Ghana' : location.trim(),
+      'price': price,
+      'category': category.trim().isEmpty ? 'Marketplace' : category.trim(),
+      'description': description.trim(),
+      'is_active': true,
+      'created_at': now,
+      'updated_at': now,
+    };
+
+    await doc.set(data);
+    return _productFromFirestoreMap(doc.id, data);
+  }
+
   Future<String> uploadMedia({
     required XFile file,
     required FeedMediaType mediaType,
     required String sellerId,
   }) async {
+    if (BackendBootstrap.firebaseReady) {
+      final bytes = await file.readAsBytes();
+      final extension = _extensionFor(file.name, mediaType);
+      final path =
+          'feed-media/$sellerId/${DateTime.now().millisecondsSinceEpoch}.$extension';
+      final ref = _storage.ref(path);
+
+      await ref.putData(
+        Uint8List.fromList(bytes),
+        SettableMetadata(
+          contentType:
+              mediaType == FeedMediaType.video ? 'video/mp4' : 'image/jpeg',
+        ),
+      );
+
+      return ref.getDownloadURL();
+    }
+
     final client = _client;
     if (client == null) {
-      // In demo mode the local path is enough for the UI to preview selected
-      // images. Real upload URLs are produced by Supabase storage below.
-      return file.path;
+      throw const FeedPolicyException(
+          'No media storage backend is configured.');
     }
 
     final bytes = await file.readAsBytes();
@@ -139,29 +245,57 @@ class FeedService {
   Future<FeedPostModel> createPost(UploadFeedPostRequest request) async {
     FeedPolicy.validatePostRequest(request);
 
-    final client = _client;
-    if (client == null) {
-      final product = sampleProducts.firstWhere(
-        (item) => item.id == request.productId,
-        orElse: () => throw const FeedPolicyException(
-          'Selected product does not exist.',
-        ),
+    if (BackendBootstrap.firebaseReady) {
+      final product = await _fetchFirebaseProductForSeller(
+        productId: request.productId,
+        sellerId: request.sellerId,
       );
 
-      if (!product.sellerVerified) {
-        throw const FeedPolicyException('Only verified sellers can post.');
+      await _preventDuplicateFirebaseProductPost(
+        productId: request.productId,
+        sellerId: request.sellerId,
+      );
+
+      final doc = _firestore.collection(_postsTable).doc();
+      final data = {
+        'product_id': product.id,
+        'seller_id': product.sellerId,
+        'media_url': request.mediaUrl,
+        'media_type': request.mediaType.storageValue,
+        'caption': request.caption.trim(),
+        'price_snapshot': product.price,
+        'product_title_snapshot': product.name,
+        'product_location_snapshot': product.location,
+        'product_category_snapshot': product.category,
+        'seller_name_snapshot': product.seller,
+        'seller_verified_snapshot': product.sellerVerified,
+        'seller_trust_score_snapshot': product.sellerTrustScore,
+        'likes_count': 0,
+        'saves_count': 0,
+        'is_flagged': false,
+        'created_at': FieldValue.serverTimestamp(),
+        'ranking_score': _rankingScore(
+          likes: 0,
+          saves: 0,
+          createdAt: DateTime.now(),
+          sellerVerified: product.sellerVerified,
+          trustScore: product.sellerTrustScore,
+        ),
+      };
+
+      await doc.set(data);
+      final saved = await doc.get();
+      final post = _feedPostFromFirestore(saved);
+      if (post == null) {
+        throw const FeedPolicyException('Post was created but could not load.');
       }
 
-      final post = _postFromProduct(
-        id: 'demo_${DateTime.now().microsecondsSinceEpoch}',
-        product: product,
-        mediaUrl: request.mediaUrl,
-        mediaType: request.mediaType,
-        caption: request.caption,
-        createdAt: DateTime.now(),
-      );
-      _demoPosts.insert(0, post);
       return post;
+    }
+
+    final client = _client;
+    if (client == null) {
+      throw const FeedPolicyException('No feed backend is configured.');
     }
 
     final product = await _fetchVerifiedProductForSeller(
@@ -206,6 +340,14 @@ class FeedService {
   }
 
   Future<void> toggleLike(FeedPostModel post) async {
+    if (BackendBootstrap.firebaseReady) {
+      final delta = post.isLiked ? -1 : 1;
+      await _firestore.collection(_postsTable).doc(post.id).update({
+        'likes_count': FieldValue.increment(delta),
+      });
+      return;
+    }
+
     final client = _client;
     if (client == null) {
       return;
@@ -215,6 +357,14 @@ class FeedService {
   }
 
   Future<void> toggleSave(FeedPostModel post) async {
+    if (BackendBootstrap.firebaseReady) {
+      final delta = post.isSaved ? -1 : 1;
+      await _firestore.collection(_postsTable).doc(post.id).update({
+        'saves_count': FieldValue.increment(delta),
+      });
+      return;
+    }
+
     final client = _client;
     if (client == null) {
       return;
@@ -227,6 +377,16 @@ class FeedService {
     required String postId,
     required String reason,
   }) async {
+    if (BackendBootstrap.firebaseReady) {
+      await _firestore.collection('feed_post_reports').add({
+        'post_id': postId,
+        'reason': reason,
+        'reporter_id': FirebaseAuth.instance.currentUser?.uid,
+        'created_at': FieldValue.serverTimestamp(),
+      });
+      return;
+    }
+
     final client = _client;
     if (client == null) {
       return;
@@ -236,6 +396,92 @@ class FeedService {
       'post_id': postId,
       'reason': reason,
     });
+  }
+
+  Product _productFromFirestore(
+    QueryDocumentSnapshot<Map<String, dynamic>> doc,
+  ) {
+    return _productFromFirestoreMap(doc.id, doc.data());
+  }
+
+  Product _productFromFirestoreMap(String id, Map<String, dynamic> row) {
+    return Product(
+      id: id,
+      name: (row['title'] ?? 'Product listing') as String,
+      sellerId: row['seller_id'] as String,
+      seller: (row['seller_name'] ?? 'Seller') as String,
+      sellerVerified: (row['seller_verified'] ?? false) as bool,
+      sellerTrustScore: _doubleFrom(row['seller_trust_score']),
+      location: (row['location'] ?? 'Ghana') as String,
+      price: _intFrom(row['price']),
+      views: '0',
+      likes: '0',
+      category: (row['category'] ?? 'Marketplace') as String,
+      description: (row['description'] ?? '') as String,
+      colors: const [],
+    );
+  }
+
+  FeedPostModel? _feedPostFromFirestore(
+      DocumentSnapshot<Map<String, dynamic>> doc) {
+    final data = doc.data();
+    if (data == null || data['is_flagged'] == true) {
+      return null;
+    }
+
+    return FeedPostModel.fromSupabase({
+      ...data,
+      'id': doc.id,
+      'is_liked': false,
+      'is_saved': false,
+    });
+  }
+
+  Future<Product> _fetchFirebaseProductForSeller({
+    required String productId,
+    required String sellerId,
+  }) async {
+    final doc =
+        await _firestore.collection(_productsTable).doc(productId).get();
+    final row = doc.data();
+
+    if (!doc.exists || row == null || row['seller_id'] != sellerId) {
+      throw const FeedPolicyException('Selected product does not exist.');
+    }
+
+    if (row['is_active'] != true) {
+      throw const FeedPolicyException('Selected product is not active.');
+    }
+
+    return _productFromFirestoreMap(doc.id, row);
+  }
+
+  Future<void> _preventDuplicateFirebaseProductPost({
+    required String productId,
+    required String sellerId,
+  }) async {
+    final cutoff = DateTime.now().subtract(const Duration(hours: 24));
+    final snapshot = await _firestore
+        .collection(_postsTable)
+        .where('seller_id', isEqualTo: sellerId)
+        .limit(20)
+        .get();
+
+    final hasRecentDuplicate = snapshot.docs.any((doc) {
+      final row = doc.data();
+      final createdAt = row['created_at'];
+      final createdDate = createdAt is Timestamp ? createdAt.toDate() : null;
+
+      return row['product_id'] == productId &&
+          createdDate != null &&
+          createdDate.isAfter(cutoff);
+    });
+
+    if (hasRecentDuplicate) {
+      throw const FeedPolicyException(
+        'This product was already posted recently.',
+      );
+    }
   }
 
   Future<Product> _fetchVerifiedProductForSeller({
@@ -304,24 +550,6 @@ class FeedService {
     }
   }
 
-  List<FeedPostModel> _rankPosts(List<FeedPostModel> posts) {
-    final ranked = [...posts];
-    ranked.sort((a, b) {
-      return _rankingScoreForPost(b).compareTo(_rankingScoreForPost(a));
-    });
-    return ranked;
-  }
-
-  double _rankingScoreForPost(FeedPostModel post) {
-    return _rankingScore(
-      likes: post.likesCount,
-      saves: post.savesCount,
-      createdAt: post.createdAt,
-      sellerVerified: post.seller.isVerified,
-      trustScore: post.seller.trustScore,
-    );
-  }
-
   double _rankingScore({
     required int likes,
     required int saves,
@@ -346,78 +574,6 @@ class FeedService {
     }
 
     return mediaType == FeedMediaType.video ? 'mp4' : 'jpg';
-  }
-
-  static List<FeedPostModel> _buildDemoPosts() {
-    final now = DateTime.now();
-    return [
-      _postFromProduct(
-        id: 'feed_demo_1',
-        product: sampleProducts[0],
-        mediaUrl:
-            'https://flutter.github.io/assets-for-api-docs/assets/videos/bee.mp4',
-        mediaType: FeedMediaType.video,
-        caption: 'Kente jacket ready for same-week dispatch from Kumasi.',
-        createdAt: now.subtract(const Duration(minutes: 16)),
-        likes: 48,
-        saves: 22,
-      ),
-      _postFromProduct(
-        id: 'feed_demo_2',
-        product: sampleProducts[1],
-        mediaUrl:
-            'https://images.unsplash.com/photo-1608571423902-eed4a5ad8108?auto=format&fit=crop&w=1000&q=80',
-        mediaType: FeedMediaType.image,
-        caption: 'Raw shea set packed by a verified Tamale seller.',
-        createdAt: now.subtract(const Duration(hours: 2)),
-        likes: 29,
-        saves: 17,
-      ),
-      _postFromProduct(
-        id: 'feed_demo_3',
-        product: sampleProducts[2],
-        mediaUrl:
-            'https://images.unsplash.com/photo-1609091839311-d5365f9ff1c5?auto=format&fit=crop&w=1000&q=80',
-        mediaType: FeedMediaType.image,
-        caption: 'Solar power bank with warranty from Circle Gadgets.',
-        createdAt: now.subtract(const Duration(hours: 5)),
-        likes: 64,
-        saves: 31,
-      ),
-    ];
-  }
-
-  static FeedPostModel _postFromProduct({
-    required String id,
-    required Product product,
-    required String mediaUrl,
-    required FeedMediaType mediaType,
-    required String caption,
-    required DateTime createdAt,
-    int likes = 0,
-    int saves = 0,
-  }) {
-    final seller = FeedSellerModel(
-      id: product.sellerId,
-      name: product.seller,
-      isVerified: product.sellerVerified,
-      trustScore: product.sellerTrustScore,
-    );
-
-    return FeedPostModel(
-      id: id,
-      productId: product.id,
-      sellerId: product.sellerId,
-      mediaUrl: mediaUrl,
-      mediaType: mediaType,
-      caption: caption,
-      priceSnapshot: product.price,
-      createdAt: createdAt,
-      likesCount: likes,
-      savesCount: saves,
-      product: product,
-      seller: seller,
-    );
   }
 
   static int _intFrom(Object? value) {

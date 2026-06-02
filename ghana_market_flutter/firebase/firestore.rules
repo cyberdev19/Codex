@@ -24,6 +24,26 @@ service cloud.firestore {
       allow create, update, delete: if signedIn();
     }
 
+    match /feed_posts/{postId} {
+      allow read: if true;
+      allow create: if signedIn()
+        && request.auth.uid == request.resource.data.seller_id;
+      allow update: if signedIn()
+        && (
+          request.auth.uid == resource.data.seller_id
+          || request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['likes_count', 'saves_count'])
+        );
+      allow delete: if signedIn()
+        && request.auth.uid == resource.data.seller_id;
+    }
+
+    match /feed_post_reports/{reportId} {
+      allow create: if signedIn()
+        && request.auth.uid == request.resource.data.reporter_id;
+      allow read, update, delete: if false;
+    }
+
     match /chats/{chatId} {
       // Chat documents should include `participantIds: [buyerUid, sellerUid]`.
       allow read, update: if signedIn()

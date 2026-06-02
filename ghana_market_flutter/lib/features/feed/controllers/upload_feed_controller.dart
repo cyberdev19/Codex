@@ -72,6 +72,62 @@ class UploadFeedController extends AsyncNotifier<UploadFeedState> {
     _update((current) => current.copyWith(caption: caption));
   }
 
+  Future<Product?> createProduct({
+    required String title,
+    required String price,
+    required String location,
+    required String category,
+    required String description,
+  }) async {
+    final current = state.asData?.value;
+    final user = await ref.read(authStateProvider.future);
+    if (current == null || user == null) {
+      return null;
+    }
+
+    final parsedPrice = int.tryParse(price.trim());
+    if (parsedPrice == null || parsedPrice <= 0) {
+      _update(
+        (draft) => draft.copyWith(
+          errorMessage: 'Enter a valid product price.',
+        ),
+      );
+      return null;
+    }
+
+    state = AsyncData(current.copyWith(isSubmitting: true, clearError: true));
+
+    try {
+      final product = await ref.read(feedServiceProvider).createProduct(
+            sellerId: user.uid,
+            sellerName: user.displayName ?? user.email ?? 'Seller',
+            title: title,
+            price: parsedPrice,
+            location: location,
+            category: category,
+            description: description,
+          );
+
+      state = AsyncData(
+        current.copyWith(
+          products: [product, ...current.products],
+          selectedProduct: product,
+          isSubmitting: false,
+          clearError: true,
+        ),
+      );
+      return product;
+    } catch (error) {
+      state = AsyncData(
+        current.copyWith(
+          isSubmitting: false,
+          errorMessage: error.toString(),
+        ),
+      );
+      return null;
+    }
+  }
+
   Future<FeedPostModel?> submit() async {
     final current = state.asData?.value;
     if (current == null || !current.canSubmit) {

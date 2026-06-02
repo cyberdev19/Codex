@@ -1,3 +1,5 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 import '../../../core/models/product.dart';
 import 'feed_media_type.dart';
 import 'feed_seller_model.dart';
@@ -67,7 +69,7 @@ class FeedPostModel {
       mediaType: FeedMediaType.fromStorage(row['media_type'] as String),
       caption: (row['caption'] ?? '') as String,
       priceSnapshot: _intFrom(row['price_snapshot']),
-      createdAt: DateTime.parse(row['created_at'] as String),
+      createdAt: _dateTimeFrom(row['created_at']),
       likesCount: _intFrom(row['likes_count']),
       savesCount: _intFrom(row['saves_count']),
       product: product,
@@ -123,5 +125,21 @@ class FeedPostModel {
     }
 
     return double.tryParse('$value') ?? 0;
+  }
+
+  static DateTime _dateTimeFrom(Object? value) {
+    if (value is Timestamp) {
+      return value.toDate();
+    }
+
+    if (value is DateTime) {
+      return value;
+    }
+
+    if (value is String) {
+      return DateTime.tryParse(value) ?? DateTime.now();
+    }
+
+    return DateTime.now();
   }
 }

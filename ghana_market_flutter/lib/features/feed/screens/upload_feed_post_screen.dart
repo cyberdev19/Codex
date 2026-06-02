@@ -6,11 +6,33 @@ import '../../../core/widgets/app_error_banner.dart';
 import '../controllers/upload_feed_controller.dart';
 import '../models/feed_media_type.dart';
 
-class UploadFeedPostScreen extends ConsumerWidget {
+class UploadFeedPostScreen extends ConsumerStatefulWidget {
   const UploadFeedPostScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<UploadFeedPostScreen> createState() =>
+      _UploadFeedPostScreenState();
+}
+
+class _UploadFeedPostScreenState extends ConsumerState<UploadFeedPostScreen> {
+  final _titleController = TextEditingController();
+  final _priceController = TextEditingController();
+  final _locationController = TextEditingController();
+  final _categoryController = TextEditingController();
+  final _descriptionController = TextEditingController();
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _priceController.dispose();
+    _locationController.dispose();
+    _categoryController.dispose();
+    _descriptionController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final uploadState = ref.watch(uploadFeedControllerProvider);
 
     return Scaffold(
@@ -24,32 +46,48 @@ class UploadFeedPostScreen extends ConsumerWidget {
             children: [
               const _TrustNotice(),
               const SizedBox(height: 14),
+              _CreateProductPanel(
+                titleController: _titleController,
+                priceController: _priceController,
+                locationController: _locationController,
+                categoryController: _categoryController,
+                descriptionController: _descriptionController,
+                loading: state.isSubmitting,
+                onCreate: _createProduct,
+              ),
+              const SizedBox(height: 14),
               if (state.errorMessage != null) ...[
                 AppErrorBanner(message: state.errorMessage!),
                 const SizedBox(height: 14),
               ],
-              DropdownButtonFormField<Product>(
-                initialValue: state.selectedProduct,
-                items: state.products.map((product) {
-                  return DropdownMenuItem<Product>(
-                    value: product,
-                    child: Text(product.name),
-                  );
-                }).toList(),
-                onChanged: state.isSubmitting
-                    ? null
-                    : (product) {
-                        if (product != null) {
-                          ref
-                              .read(uploadFeedControllerProvider.notifier)
-                              .selectProduct(product);
-                        }
-                      },
-                decoration: const InputDecoration(
-                  labelText: 'Existing product listing',
-                  prefixIcon: Icon(Icons.inventory_2_outlined),
+              if (state.products.isEmpty)
+                const _NoProductsNotice()
+              else
+                DropdownButtonFormField<Product>(
+                  initialValue: state.selectedProduct,
+                  items: state.products.map((product) {
+                    return DropdownMenuItem<Product>(
+                      value: product,
+                      child: Text(
+                        product.name,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    );
+                  }).toList(),
+                  onChanged: state.isSubmitting
+                      ? null
+                      : (product) {
+                          if (product != null) {
+                            ref
+                                .read(uploadFeedControllerProvider.notifier)
+                                .selectProduct(product);
+                          }
+                        },
+                  decoration: const InputDecoration(
+                    labelText: 'Product listing',
+                    prefixIcon: Icon(Icons.inventory_2_outlined),
+                  ),
                 ),
-              ),
               const SizedBox(height: 12),
               if (state.selectedProduct != null)
                 _SelectedProductSummary(product: state.selectedProduct!),
@@ -112,6 +150,31 @@ class UploadFeedPostScreen extends ConsumerWidget {
       ),
     );
   }
+
+  Future<void> _createProduct() async {
+    final product =
+        await ref.read(uploadFeedControllerProvider.notifier).createProduct(
+              title: _titleController.text,
+              price: _priceController.text,
+              location: _locationController.text,
+              category: _categoryController.text,
+              description: _descriptionController.text,
+            );
+
+    if (product == null || !mounted) {
+      return;
+    }
+
+    _titleController.clear();
+    _priceController.clear();
+    _locationController.clear();
+    _categoryController.clear();
+    _descriptionController.clear();
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('${product.name} is ready to post.')),
+    );
+  }
 }
 
 class _TrustNotice extends StatelessWidget {
@@ -130,11 +193,128 @@ class _TrustNotice extends StatelessWidget {
             const SizedBox(width: 12),
             const Expanded(
               child: Text(
-                'Only verified sellers can post. Every feed post must be linked to an existing product listing before media is uploaded.',
+                'Create a product listing first, then publish a photo or short video post from that listing.',
               ),
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _CreateProductPanel extends StatelessWidget {
+  const _CreateProductPanel({
+    required this.titleController,
+    required this.priceController,
+    required this.locationController,
+    required this.categoryController,
+    required this.descriptionController,
+    required this.loading,
+    required this.onCreate,
+  });
+
+  final TextEditingController titleController;
+  final TextEditingController priceController;
+  final TextEditingController locationController;
+  final TextEditingController categoryController;
+  final TextEditingController descriptionController;
+  final bool loading;
+  final VoidCallback onCreate;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: ExpansionTile(
+        leading: const Icon(Icons.add_business_outlined),
+        title: const Text('Create product listing'),
+        subtitle: const Text('Use real product details for the feed'),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        children: [
+          TextField(
+            controller: titleController,
+            textInputAction: TextInputAction.next,
+            decoration: const InputDecoration(
+              labelText: 'Product name',
+              prefixIcon: Icon(Icons.sell_outlined),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: priceController,
+                  keyboardType: TextInputType.number,
+                  textInputAction: TextInputAction.next,
+                  decoration: const InputDecoration(
+                    labelText: 'Price',
+                    prefixText: 'GHS ',
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: TextField(
+                  controller: locationController,
+                  textInputAction: TextInputAction.next,
+                  decoration: const InputDecoration(
+                    labelText: 'Location',
+                    prefixIcon: Icon(Icons.place_outlined),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: categoryController,
+            textInputAction: TextInputAction.next,
+            decoration: const InputDecoration(
+              labelText: 'Category',
+              prefixIcon: Icon(Icons.category_outlined),
+            ),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: descriptionController,
+            minLines: 2,
+            maxLines: 3,
+            decoration: const InputDecoration(
+              labelText: 'Description',
+              alignLabelWithHint: true,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Align(
+            alignment: Alignment.centerRight,
+            child: FilledButton.icon(
+              onPressed: loading ? null : onCreate,
+              icon: loading
+                  ? const SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.add),
+              label: const Text('Save listing'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _NoProductsNotice extends StatelessWidget {
+  const _NoProductsNotice();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Card(
+      child: ListTile(
+        leading: Icon(Icons.inventory_2_outlined),
+        title: Text('No product listings yet'),
+        subtitle: Text('Create a listing above before publishing a feed post.'),
       ),
     );
   }
